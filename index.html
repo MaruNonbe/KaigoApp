@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>介護記録(試作)</title>
+<style>
+:root{--bg:#F3F5F2;--card:#fff;--ink:#17282B;--sub:#5A6A6C;--line:#D5DBD5;--teal:#0F766E;--tealbg:#E3F2F0;
+--red:#B02A2A;--redbg:#FDE8E8;--amber:#8A5A00;--amberbg:#FFF1D6;--green:#1F7A44;--greenbg:#E3F5EA;--gray:#6B7778;--graybg:#ECEFEC}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:17px;line-height:1.45;-webkit-text-size-adjust:100%}
+body{padding:0 12px calc(24px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 2px 6px}
+header .t{font-weight:700;font-size:18px}
+header .u{font-size:14px;color:var(--sub);text-align:right}
+button{font:inherit;color:inherit}
+.btn{min-height:48px;padding:10px 14px;border-radius:12px;border:2px solid var(--teal);background:var(--teal);color:#fff;font-weight:700;width:100%}
+.btn.ghost{background:#fff;color:var(--teal)}
+.btn.warn{background:var(--red);border-color:var(--red)}
+.btn.small{min-height:40px;width:auto;padding:6px 12px;font-size:15px}
+.btn:disabled{opacity:.5}
+.row2{display:flex;gap:8px}.row2>*{flex:1}
+.tabs{display:flex;gap:6px;margin:6px 0 10px}
+.tabs button{flex:1;min-height:46px;border-radius:12px;border:2px solid var(--line);background:#fff;font-weight:700}
+.tabs button.on{border-color:var(--teal);background:var(--tealbg);color:var(--teal)}
+.tabs button.evac.on{border-color:var(--red);background:var(--redbg);color:var(--red)}
+.card{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.card h3{margin:0 0 8px;font-size:17px;color:var(--teal)}
+label{display:block;font-size:14px;color:var(--sub);margin:8px 0 2px}
+input,select,textarea{width:100%;min-height:48px;font:inherit;font-size:18px;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.chip{display:inline-block;padding:2px 10px;border-radius:999px;font-size:14px;font-weight:700;background:var(--graybg);color:var(--gray);white-space:nowrap}
+.chip.ok{background:var(--greenbg);color:var(--green)}
+.chip.ng{background:var(--redbg);color:var(--red)}
+.chip.am{background:var(--amberbg);color:var(--amber)}
+.chip.tl{background:var(--tealbg);color:var(--teal)}
+.muted{color:var(--sub);font-size:14px}
+.banner{background:var(--red);color:#fff;border-radius:12px;padding:10px 12px;margin:6px 0;font-weight:700}
+.err{background:var(--redbg);color:var(--red);border-radius:10px;padding:8px 10px;margin-top:8px;white-space:pre-line}
+.bedrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 4px;border-top:1px solid var(--line);min-height:52px}
+.bedrow:first-of-type{border-top:0}
+.bedrow b{white-space:nowrap}
+.bedrow .chips{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end;align-items:center}
+.roomhead{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:19px;margin-bottom:2px}
+.toast{position:fixed;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));background:#17282B;color:#fff;padding:12px 14px;border-radius:12px;font-weight:700;z-index:30}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:18px;z-index:40}
+.modal .box{background:#fff;border-radius:16px;padding:16px;max-width:420px;width:100%}
+.modal p{white-space:pre-line;margin:0 0 14px}
+.rec{display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:15px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const INIT_BED = <?!= JSON.stringify(bed) ?>;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function ss(k, v){ try{ if(v === undefined) return sessionStorage.getItem(k); if(v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v);}catch(e){ return null; } }
+
+const S = { token: ss('tk') || null, user: null, facility: '', beds: [], evacTypes: [], evac: { active: false },
+  tab: 'input', bed: INIT_BED || '', info: null, dash: null, form: {}, busy: false, loginErr: '' };
+
+function call(fn){
+  const args = Array.prototype.slice.call(arguments, 1);
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler((r) => { if (r && r.auth) { toLogin(); reject(new Error('AUTH')); } else resolve(r); })
+      .withFailureHandler((e) => reject(e))[fn].apply(null, args);
+  });
+}
+function fail(e){ if (e && e.message === 'AUTH') return; toast('通信に失敗しました。もう一度お試しください。'); }
+
+function toast(msg){
+  document.querySelectorAll('.toast').forEach((x) => x.remove());
+  const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg; document.body.appendChild(d);
+  setTimeout(() => d.remove(), msg.length > 30 ? 5000 : 2600);
+}
+function ask(message, okLabel){
+  return new Promise((resolve) => {
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = '<div class="box"><p>' + esc(message) + '</p><div class="row2"><button class="btn ghost" id="mn">やめる</button><button class="btn" id="my">' + esc(okLabel || 'はい') + '</button></div></div>';
+    document.body.appendChild(m);
+    m.querySelector('#mn').onclick = () => { m.remove(); resolve(false); };
+    m.querySelector('#my').onclick = () => { m.remove(); resolve(true); };
+  });
+}
+
+/* ---------- ログイン ---------- */
+function toLogin(){ S.token = null; ss('tk', null); renderLogin(); }
+function renderLogin(){
+  $('#app').innerHTML = '<header><div class="t">介護記録(試作)</div></header>' +
+    '<div class="card"><h3>職員ログイン</h3>' +
+    '<label>職員ID</label><input id="lid" autocomplete="username" autocapitalize="characters" inputmode="text">' +
+    '<label>PIN(数字)</label><input id="lpin" type="password" inputmode="numeric" autocomplete="current-password">' +
+    (S.loginErr ? '<div class="err">' + esc(S.loginErr) + '</div>' : '') +
+    '<div style="margin-top:12px"><button class="btn" id="lgo">ログイン</button></div>' +
+    '<p class="muted">この画面は、登録された職員だけが使えます。入力・閲覧の記録が残ります。</p></div>';
+  $('#lgo').onclick = doLogin;
+  $('#lpin').onkeydown = (e) => { if (e.key === 'Enter') doLogin(); };
+}
+async function doLogin(){
+  const id = $('#lid').value, pin = $('#lpin').value;
+  $('#lgo').disabled = true;
+  try {
+    const r = await call('login', id, pin);
+    if (!r.ok) { S.loginErr = r.error; renderLogin(); return; }
+    S.loginErr = ''; S.token = r.token; ss('tk', r.token); S.user = r.user;
+    await boot();
+  } catch (e) { fail(e); $('#lgo').disabled = false; }
+}
+async function doLogout(){
+  try { await call('logout', S.token); } catch (e) {}
+  S.user = null; toLogin();
+}
+
+/* ---------- 起動 ---------- */
+async function boot(){
+  try {
+    const r = await call('getInit', S.token);
+    S.user = r.user; S.beds = r.beds; S.facility = r.facility; S.evacTypes = r.evacTypes; S.evac = r.evac;
+    if (S.bed && !S.beds.some((b) => b.bed === S.bed)) S.bed = '';
+    S.tab = S.evac.active && S.bed ? 'input' : (S.bed ? 'input' : 'list');
+    renderShell();
+    if (S.bed) await loadBed(); else await loadDash();
+  } catch (e) { fail(e); }
+}
+
+function renderShell(){
+  $('#app').innerHTML =
+    '<header><div><div class="t">' + esc(S.facility) + '</div></div>' +
+    '<div class="u">' + esc(S.user.name) + '(' + esc(S.user.role) + ')<br><a href="#" id="lo">ログアウト</a></div></header>' +
+    '<div id="bn"></div>' +
+    '<div class="tabs"><button data-t="input">入力</button><button data-t="list">一覧</button><button data-t="evac" class="evac">避難</button></div>' +
+    '<div id="view"></div>';
+  document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => go(b.dataset.t));
+  $('#lo').onclick = (e) => { e.preventDefault(); doLogout(); };
+  paintTabs();
+}
+function paintTabs(){
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === S.tab));
+  const bn = $('#bn');
+  if (bn) bn.innerHTML = S.evac.active ? '<div class="banner">避難モード中(' + esc(S.evac.type) + ')。居室・ベッドごとに、避難の確認をしてください。</div>' : '';
+}
+async function go(t){
+  S.tab = t; paintTabs();
+  if (t === 'input') { renderInput(); if (S.bed) await loadBed(); }
+  else await loadDash();
+}
+
+/* ---------- 入力 ---------- */
+async function loadBed(){
+  if (!S.bed) { S.info = null; renderInput(); return; }
+  try {
+    const r = await call('getBed', S.token, S.bed);
+    if (!r.ok) { S.info = null; S.err = r.error; renderInput(); return; }
+    S.err = ''; S.info = r;
+    if (r.evac.active !== S.evac.active) { S.evac.active = r.evac.active; paintTabs(); }
+    renderInput();
+  } catch (e) { fail(e); }
+}
+function bathLine(b){
+  if (!b.target) return '<span class="chip">入浴の対象外</span>';
+  return '<span class="chip tl">入浴の対象</span> <span class="muted">' + (b.days ? esc(b.days) : '毎日') + (b.todayIs ? '(今日は入浴日)' : '(今日は入浴日ではない)') + '</span>';
+}
+function renderInput(){
+  if (S.tab !== 'input') return;
+  const f = S.form;
+  const opts = '<option value="">居室・ベッドを選ぶ</option>' + S.beds.map((b) => '<option value="' + esc(b.bed) + '"' + (b.bed === S.bed ? ' selected' : '') + '>' + esc(b.bed) + '</option>').join('');
+  let h = '<div class="card"><label style="margin-top:0">居室・ベッド</label><select id="bedsel">' + opts + '</select>' +
+          '<p class="muted" style="margin:6px 0 0">NFCタグをかざすと、自動で選ばれます。</p></div>';
+  if (S.err) h += '<div class="err">' + esc(S.err) + '</div>';
+  const i = S.info;
+  if (i) {
+    h += '<div class="card"><div class="roomhead"><span>' + esc(i.bed) + '</span><span class="chip ' + (i.present === '在室' ? 'ok' : 'am') + '">' + esc(i.present) + '</span></div>' +
+         '<div>' + bathLine(i.bath) + '</div>' + (i.memo ? '<div style="margin-top:6px">注意: ' + esc(i.memo) + '</div>' : '') + '</div>';
+    if (i.evac.active) {
+      h += '<div class="card" style="border-color:var(--red)"><h3 style="color:var(--red)">避難の確認(現在: ' + esc(i.evac.status) + ')</h3>' +
+           '<div class="g3"><button class="btn" data-ev="避難完了">避難完了</button><button class="btn ghost" data-ev="不在">不在</button><button class="btn ghost" data-ev="未確認">戻す</button></div></div>';
+    }
+    h += '<div class="card"><h3>体温・血圧・脈拍</h3>' +
+      '<label style="margin-top:0">体温(℃)</label><input id="f_temp" type="number" inputmode="decimal" step="0.1" value="' + esc(f.temp || '') + '">' +
+      '<div class="g3"><div><label>最高血圧</label><input id="f_sys" type="number" inputmode="numeric" value="' + esc(f.sys || '') + '"></div>' +
+      '<div><label>最低血圧</label><input id="f_dia" type="number" inputmode="numeric" value="' + esc(f.dia || '') + '"></div>' +
+      '<div><label>脈拍</label><input id="f_pulse" type="number" inputmode="numeric" value="' + esc(f.pulse || '') + '"></div></div>' +
+      '<div class="g2"><div><label>姿勢</label><select id="f_posture"><option></option><option>座位</option><option>臥位</option><option>立位</option></select></div>' +
+      '<div><label>測定した腕</label><select id="f_arm"><option></option><option>左</option><option>右</option></select></div></div>' +
+      '<label>メモ</label><input id="f_memo" maxlength="200" value="' + esc(f.memo || '') + '">' +
+      '<div id="verr"></div><div style="margin-top:10px"><button class="btn" id="vsave">保存する</button></div>' +
+      '<div style="margin-top:8px"><button class="btn ghost small" id="vvoid">直前のバイタルを取り消す</button></div>' +
+      '<div style="margin-top:8px">' + (i.vitalsToday.length ? '<div class="muted">今日の記録</div>' + i.vitalsToday.map((v) =>
+        '<div class="rec"><span>' + esc(v.time) + '</span><span>' + [v.temp !== '' ? v.temp + '℃' : '', v.sys !== '' ? v.sys + '/' + v.dia : '', v.pulse !== '' ? '脈' + v.pulse : ''].filter(Boolean).join('  ') +
+        '</span><span>' + (v.flag ? '<span class="chip ng">要確認</span>' : '') + '</span></div>').join('') : '<div class="muted">今日の記録は、まだありません。</div>') + '</div></div>';
+    h += '<div class="card"><h3>入浴</h3><div class="muted" style="margin-bottom:6px">' +
+      (i.bathToday.length ? '今日: ' + i.bathToday.map((b) => esc(b.time) + ' ' + esc(b.status)).join(' / ') : '今日の入浴は、まだ記録がありません。') + '</div>' +
+      '<div class="g3"><button class="btn" data-bath="済">済</button><button class="btn ghost" data-bath="見合わせ">見合わせ</button><button class="btn ghost" data-bath="清拭">清拭</button></div>' +
+      '<div style="margin-top:8px"><button class="btn ghost small" id="bvoid">直前の入浴を取り消す</button></div></div>';
+  }
+  $('#view').innerHTML = h;
+  $('#bedsel').onchange = (e) => { S.bed = e.target.value; S.form = {}; loadBed(); };
+  if (i) {
+    if ($('#f_posture')) { $('#f_posture').value = f.posture || ''; $('#f_arm').value = f.arm || ''; }
+    ['temp','sys','dia','pulse','memo'].forEach((k) => { const el = $('#f_' + k); if (el) el.oninput = () => { S.form[k] = el.value; }; });
+    ['posture','arm'].forEach((k) => { const el = $('#f_' + k); if (el) el.onchange = () => { S.form[k] = el.value; }; });
+    $('#vsave').onclick = () => saveVital(false);
+    $('#vvoid').onclick = () => voidLast('vital');
+    $('#bvoid').onclick = () => voidLast('bath');
+    document.querySelectorAll('[data-bath]').forEach((b) => b.onclick = () => saveBath(b.dataset.bath, false));
+    document.querySelectorAll('[data-ev]').forEach((b) => b.onclick = () => setEvac(S.bed, b.dataset.ev, true));
+  }
+}
+async function saveVital(confirmed){
+  const f = S.form;
+  const btn = $('#vsave'); btn.disabled = true;
+  try {
+    const r = await call('saveVital', S.token, { bed: S.bed, temp: f.temp, sys: f.sys, dia: f.dia, pulse: f.pulse,
+      posture: f.posture || '', arm: f.arm || '', memo: f.memo || '', confirmed: confirmed });
+    if (r.needConfirm) {
+      btn.disabled = false;
+      if (await ask(r.warnings.join('\n') + '\n\nこのまま保存しますか?', 'このまま保存')) return saveVital(true);
+      return;
+    }
+    if (!r.ok) { $('#verr').innerHTML = '<div class="err">' + esc(r.error) + '</div>'; btn.disabled = false; return; }
+    S.form = {};
+    toast(r.flag ? '保存しました。「要確認」の印が付きました。施設の手順に従って報告してください。' : '保存しました。');
+    await loadBed();
+  } catch (e) { fail(e); btn.disabled = false; }
+}
+async function saveBath(status, confirmed){
+  try {
+    const r = await call('saveBath', S.token, { bed: S.bed, status: status, confirmed: confirmed });
+    if (r.needConfirm) {
+      if (await ask(r.warnings.join('\n') + '\n\nこのまま「' + status + '」を保存しますか?', 'このまま保存')) return saveBath(status, true);
+      return;
+    }
+    if (!r.ok) { toast(r.error); return; }
+    toast('入浴「' + status + '」を保存しました。'); await loadBed();
+  } catch (e) { fail(e); }
+}
+async function voidLast(kind){
+  if (!(await ask('今日の「直前の記録」を取り消しますか?(記録は消えず、取消の印が付きます)', '取り消す'))) return;
+  try {
+    const r = await call('voidLast', S.token, kind, S.bed);
+    toast(r.ok ? '取り消しました。' : r.error); if (r.ok) await loadBed();
+  } catch (e) { fail(e); }
+}
+
+/* ---------- 一覧 ---------- */
+async function loadDash(){
+  try {
+    const r = await call('getDashboard', S.token);
+    S.dash = r; S.evac = r.evac; paintTabs();
+    if (S.tab === 'list') renderList(); else if (S.tab === 'evac') renderEvac();
+  } catch (e) { fail(e); }
+}
+function chipV(b){ return '<span class="chip ' + (b.vital === '済' ? 'ok' : '') + '">バイタル' + esc(b.vital) + '</span>' + (b.flag ? '<span class="chip ng">要確認</span>' : ''); }
+function chipB(b){
+  const cl = b.bath === '済' ? 'ok' : (b.bath === '未' ? 'am' : (b.bath === '見合わせ' || b.bath === '清拭' ? 'tl' : ''));
+  return '<span class="chip ' + cl + '">入浴:' + esc(b.bath) + '</span>';
+}
+function chipE(b){
+  if (!b.evac) return '';
+  return '<span class="chip ' + (b.evac === '避難完了' ? 'ok' : (b.evac === '不在' ? '' : 'ng')) + '">' + esc(b.evac) + '</span>';
+}
+function renderList(){
+  const d = S.dash; if (!d) return;
+  let h = '<div class="muted" style="margin:0 2px 6px">' + esc(d.date) + ' の状況(印だけ表示)<button class="btn ghost small" id="rf" style="float:right">更新</button></div>';
+  d.rooms.forEach((rm) => {
+    h += '<div class="card"><div class="roomhead"><span>' + esc(rm.room) + '</span>' +
+         (d.evac.active ? '<span class="chip ' + (rm.evacLabel === '避難完了' ? 'ok' : 'ng') + '">' + esc(rm.evacLabel) + '</span>' : '') + '</div>';
+    rm.beds.forEach((b) => {
+      h += '<div class="bedrow" data-bed="' + esc(b.bed) + '"><b>' + esc(b.bed) + '</b><div class="chips">' +
+           (b.present !== '在室' ? '<span class="chip am">' + esc(b.present) + '</span>' : '') + chipV(b) + chipB(b) + chipE(b) + '</div></div>';
+    });
+    h += '</div>';
+  });
+  $('#view').innerHTML = h;
+  $('#rf').onclick = loadDash;
+  document.querySelectorAll('.bedrow').forEach((r) => r.onclick = () => { S.bed = r.dataset.bed; S.form = {}; go('input'); });
+}
+
+/* ---------- 避難 ---------- */
+function renderEvac(){
+  const d = S.dash; if (!d) return;
+  let h = '';
+  if (!d.evac.active) {
+    h += '<div class="card"><h3>避難モード</h3><p class="muted">開始すると、全員の画面が避難の確認に切り替わります。訓練のときは「訓練」を選びます。</p>' +
+      '<label>種別</label><select id="etype">' + S.evacTypes.map((t) => '<option>' + esc(t) + '</option>').join('') + '</select>' +
+      '<div style="margin-top:10px"><button class="btn warn" id="estart">避難モードを開始</button></div></div>';
+  } else {
+    const tot = d.rooms.reduce((a, r) => a + r.evacTotal, 0), dn = d.rooms.reduce((a, r) => a + r.evacDone, 0);
+    h += '<div class="card" style="border-color:var(--red)"><div class="roomhead"><span>' + esc(d.evac.type) + '(' + esc(d.evac.since) + '開始)</span>' +
+         '<span class="chip ' + (dn === tot ? 'ok' : 'ng') + '">' + dn + '/' + tot + '</span></div>' +
+         '<p class="muted" style="margin:4px 0 8px">全員が「避難完了」または「不在」になると、居室ごとに完了と表示されます。</p>' +
+         '<button class="btn ghost small" id="eend">避難モードを終了</button> <button class="btn ghost small" id="rf">更新</button></div>';
+    d.rooms.forEach((rm) => {
+      h += '<div class="card"><div class="roomhead"><span>' + esc(rm.room) + '</span><span class="chip ' + (rm.evacLabel === '避難完了' ? 'ok' : 'ng') + '">' + esc(rm.evacLabel) + '</span></div>';
+      rm.beds.forEach((b) => {
+        h += '<div class="bedrow"><b>' + esc(b.bed) + '</b><div class="chips">' + chipE(b) +
+          '<button class="btn small" data-b="' + esc(b.bed) + '" data-s="避難完了">完了</button>' +
+          '<button class="btn ghost small" data-b="' + esc(b.bed) + '" data-s="不在">不在</button></div></div>';
+      });
+      h += '</div>';
+    });
+  }
+  $('#view').innerHTML = h;
+  if ($('#estart')) $('#estart').onclick = async () => {
+    const t = $('#etype').value;
+    if (!(await ask('避難モード(' + t + ')を開始します。よろしいですか?', '開始する'))) return;
+    const r = await call('startEvac', S.token, t); if (!r.ok) toast(r.error); await loadDash();
+  };
+  if ($('#eend')) $('#eend').onclick = async () => {
+    if (!(await ask('避難モードを終了します。記録は残ります。よろしいですか?', '終了する'))) return;
+    const r = await call('endEvac', S.token); if (!r.ok) toast(r.error); await loadDash();
+  };
+  if ($('#rf')) $('#rf').onclick = loadDash;
+  document.querySelectorAll('[data-b]').forEach((b) => b.onclick = () => setEvac(b.dataset.b, b.dataset.s, false));
+}
+async function setEvac(bed, status, reloadBed){
+  try {
+    const r = await call('saveEvac', S.token, bed, status);
+    if (!r.ok) { toast(r.error); return; }
+    toast(bed + ' を「' + status + '」にしました。');
+    if (reloadBed) await loadBed(); else await loadDash();
+  } catch (e) { fail(e); }
+}
+
+/* ---------- 自動更新(一覧・避難のとき30秒ごと) ---------- */
+setInterval(() => { if (S.token && !document.hidden && (S.tab === 'list' || S.tab === 'evac')) loadDash(); }, 30000);
+
+/* ---------- 開始 ---------- */
+if (S.token) boot(); else renderLogin();
+</script>
+</body>
+</html>
